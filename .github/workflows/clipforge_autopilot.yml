@@ -56,7 +56,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-edc94f65a0d2" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-ac7c6782e790" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
@@ -78,5 +78,5 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add .clipforge/
             git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
-            git push origin HEAD:main
+            git push origin HEAD:main || (git fetch origin main && git push --force-with-lease origin HEAD:main)
           fi
