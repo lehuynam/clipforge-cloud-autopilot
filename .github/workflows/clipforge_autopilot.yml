@@ -1,0 +1,70 @@
+name: ClipForge Cloud Auto-Pilot (Apple Silicon Shorts)
+
+on:
+  schedule:
+    - cron: '15 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_next_slot:
+        description: 'Immediately fetch fresh trending video and publish next queued slot'
+        required: false
+        default: 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clipforge-cloud-autopilot
+  cancel-in-progress: false
+
+jobs:
+  autopilot_shorts:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Encrypted Schedule State
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Prepare Media Binaries (yt-dlp & ffmpeg)
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if ! command -v yt-dlp >/dev/null 2>&1; then
+            curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos -o "$HOME/.local/bin/yt-dlp"
+            chmod +x "$HOME/.local/bin/yt-dlp"
+          fi
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+          fi
+
+      - name: Download ClipForge Apple Silicon Headless Engine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p .runtime
+          gh release download "cli-runtime-v1-edc94f65a0d2" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
+          chmod +x .runtime/clipforge-cli
+
+      - name: Discover Live Trending Video, Render 9:16 Short & Upload to YouTube
+        env:
+          CLIPFORGE_VAULT_KEY: ${{ secrets.CLIPFORGE_VAULT_KEY }}
+          CLIPFORGE_FORCE_NEXT_SLOT: ${{ github.event.inputs.force_next_slot || 'false' }}
+        run: |
+          ./.runtime/clipforge-cli \
+            --cloud-autopilot-tick \
+            --cloud-vault-path .clipforge/cloud_vault.enc \
+            --cloud-report-out .clipforge/cloud_report.enc
+
+      - name: Persist Encrypted Execution State
+        if: always()
+        run: |
+          if [ -n "$(git status --porcelain .clipforge/)" ]; then
+            git config user.name "clipforge-autopilot[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .clipforge/
+            git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
+            git push origin HEAD:main
+          fi
