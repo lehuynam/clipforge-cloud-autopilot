@@ -110,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-bc03fd695b87" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-7013198d61c9" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
@@ -168,7 +168,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-bc03fd695b87" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-7013198d61c9" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
