@@ -113,7 +113,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-75b13ed4ab47" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-812d8f3a0ec7" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
@@ -126,7 +126,8 @@ jobs:
             chmod +x "$HOME/.local/bin/yt-dlp"
           fi
           if ! command -v ffmpeg >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+            if [ "$(uname -m)" = "arm64" ]; then FF_ARCH="arm64"; else FF_ARCH="x64"; fi
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-${FF_ARCH}" -o "$HOME/.local/bin/ffmpeg" && chmod +x "$HOME/.local/bin/ffmpeg" || (HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg)
           fi
 
       - name: Discover Live Trending Video, Render 9:16 Short & Upload to YouTube
@@ -143,11 +144,19 @@ jobs:
         if: always()
         run: |
           if [ -n "$(git status --porcelain .clipforge/)" ]; then
-            git config user.name "clipforge-autopilot[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add .clipforge/
-            git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
-            git push origin HEAD:main || (git fetch origin main && git push --force-with-lease origin HEAD:main)
+            mkdir -p /tmp/_cf_state_bak
+            cp -R .clipforge/. /tmp/_cf_state_bak/
+            git fetch --depth=1 origin "main"
+            git reset --hard FETCH_HEAD
+            mkdir -p .clipforge
+            cp -R /tmp/_cf_state_bak/. .clipforge/
+            if [ -n "$(git status --porcelain .clipforge/)" ]; then
+              git config user.name "clipforge-autopilot[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add .clipforge/
+              git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
+              git push origin HEAD:main
+            fi
           fi
 
       - name: Mark Primary Pool Succeeded
@@ -176,7 +185,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-75b13ed4ab47" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-812d8f3a0ec7" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
@@ -189,7 +198,8 @@ jobs:
             chmod +x "$HOME/.local/bin/yt-dlp"
           fi
           if ! command -v ffmpeg >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+            if [ "$(uname -m)" = "arm64" ]; then FF_ARCH="arm64"; else FF_ARCH="x64"; fi
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-${FF_ARCH}" -o "$HOME/.local/bin/ffmpeg" && chmod +x "$HOME/.local/bin/ffmpeg" || (HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg)
           fi
 
       - name: Discover Live Trending Video, Render 9:16 Short & Upload to YouTube
@@ -206,11 +216,19 @@ jobs:
         if: always()
         run: |
           if [ -n "$(git status --porcelain .clipforge/)" ]; then
-            git config user.name "clipforge-autopilot[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add .clipforge/
-            git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
-            git push origin HEAD:main || (git fetch origin main && git push --force-with-lease origin HEAD:main)
+            mkdir -p /tmp/_cf_state_bak
+            cp -R .clipforge/. /tmp/_cf_state_bak/
+            git fetch --depth=1 origin "main"
+            git reset --hard FETCH_HEAD
+            mkdir -p .clipforge
+            cp -R /tmp/_cf_state_bak/. .clipforge/
+            if [ -n "$(git status --porcelain .clipforge/)" ]; then
+              git config user.name "clipforge-autopilot[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add .clipforge/
+              git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
+              git push origin HEAD:main
+            fi
           fi
 
       - name: Mark Primary Pool Succeeded
