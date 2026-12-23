@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: '32 16 * * *'
     - cron: '38 22 * * *'
-    - cron: '12 * * * *'
+    - cron: '12 */2 * * *'
   workflow_dispatch:
     inputs:
       force_next_slot:
@@ -20,38 +20,101 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check_due:
+    name: Instant Due-Slot Gate (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_due: ${{ steps.gate.outputs.has_due }}
+    steps:
+      - name: Fetch Encrypted Schedule Vault
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "main"
+          git checkout -f FETCH_HEAD -- .clipforge/cloud_vault.enc
+
+      - name: Evaluate Due Slots in Memory (AES-256-GCM)
+        id: gate
+        env:
+          CLIPFORGE_VAULT_KEY: ${{ secrets.CLIPFORGE_VAULT_KEY }}
+          CLIPFORGE_FORCE_NEXT_SLOT: ${{ github.event.inputs.force_next_slot || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import base64, datetime, json, os, sys
+          try:
+              from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          except ImportError:
+              import subprocess
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "cryptography"])
+              from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+          force_next = os.environ.get("CLIPFORGE_FORCE_NEXT_SLOT", "false").lower() == "true"
+          key_b64 = os.environ.get("CLIPFORGE_VAULT_KEY", "").strip()
+          if not key_b64:
+              print("Missing CLIPFORGE_VAULT_KEY secret", file=sys.stderr)
+              sys.exit(1)
+          key = base64.b64decode(key_b64)
+          raw = open(".clipforge/cloud_vault.enc", "rb").read()
+          plain = AESGCM(key).decrypt(raw[:12], raw[12:], None)
+          payload = json.loads(plain.decode("utf-8"))
+
+          now_ts = datetime.datetime.now(datetime.timezone.utc).timestamp()
+          horizon_ts = now_ts + 75 * 60
+
+          pending = []
+          due = []
+          for item in payload.get("scheduledItems", []):
+              st = item.get("status", "").strip()
+              st_low = st.lower()
+              if st_low == "published" or "scheduled on youtube" in st_low or st_low == "paused":
+                  continue
+              pending.append(item)
+              raw_dt = item.get("scheduledPublishAt", "")
+              if raw_dt:
+                  dt = datetime.datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
+                  if dt.timestamp() <= horizon_ts:
+                      due.append(item)
+
+          if not due and force_next and pending:
+              due = [pending[0]]
+
+          has_due = len(due) > 0
+          print(f"[CloudGate] @{payload.get('workerGitHubUsername','worker')}: has_due={has_due} ({len(due)} due within 75m, {len(pending)} pending).")
+          out_path = os.environ.get("GITHUB_OUTPUT")
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"has_due={'true' if has_due else 'false'}\n")
+          PY
+
   autopilot_shorts:
-    runs-on: macos-26
-    timeout-minutes: 25
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+    name: Render & Publish 9:16 Short (macOS-15 GA)
+    needs: check_due
+    if: needs.check_due.outputs.has_due == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - name: Checkout Encrypted Schedule State
-        uses: actions/checkout@v4
-        with:
-          ref: main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "main"
+          git checkout -f FETCH_HEAD
 
       - name: Download ClipForge Apple Silicon Headless Engine
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-65bad737ff2a" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-bc03fd695b87" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
-      - name: Fast Pre-Check for Due Scheduled Slots
-        id: check_due
-        env:
-          CLIPFORGE_VAULT_KEY: ${{ secrets.CLIPFORGE_VAULT_KEY }}
-          CLIPFORGE_FORCE_NEXT_SLOT: ${{ github.event.inputs.force_next_slot || 'false' }}
-        run: |
-          ./.runtime/clipforge-cli \
-            --cloud-check-due \
-            --cloud-vault-path .clipforge/cloud_vault.enc
-
       - name: Prepare Media Binaries (yt-dlp & ffmpeg)
-        if: steps.check_due.outputs.has_due == 'true'
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -64,7 +127,6 @@ jobs:
           fi
 
       - name: Discover Live Trending Video, Render 9:16 Short & Upload to YouTube
-        if: steps.check_due.outputs.has_due == 'true'
         env:
           CLIPFORGE_VAULT_KEY: ${{ secrets.CLIPFORGE_VAULT_KEY }}
           CLIPFORGE_FORCE_NEXT_SLOT: ${{ github.event.inputs.force_next_slot || 'false' }}
@@ -75,7 +137,65 @@ jobs:
             --cloud-report-out .clipforge/cloud_report.enc
 
       - name: Persist Encrypted Execution State
-        if: always() && steps.check_due.outputs.has_due == 'true'
+        if: always()
+        run: |
+          if [ -n "$(git status --porcelain .clipforge/)" ]; then
+            git config user.name "clipforge-autopilot[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .clipforge/
+            git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
+            git push origin HEAD:main || (git fetch origin main && git push --force-with-lease origin HEAD:main)
+          fi
+
+  autopilot_shorts_fallback:
+    name: Automatic Multi-Pool Failover (macOS-26)
+    needs: [check_due, autopilot_shorts]
+    if: always() && needs.check_due.outputs.has_due == 'true' && needs.autopilot_shorts.result == 'cancelled'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Encrypted Schedule State
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "main"
+          git checkout -f FETCH_HEAD
+
+      - name: Download ClipForge Apple Silicon Headless Engine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p .runtime
+          gh release download "cli-runtime-v1-bc03fd695b87" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
+          chmod +x .runtime/clipforge-cli
+
+      - name: Prepare Media Binaries (yt-dlp & ffmpeg)
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if ! command -v yt-dlp >/dev/null 2>&1; then
+            curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos -o "$HOME/.local/bin/yt-dlp"
+            chmod +x "$HOME/.local/bin/yt-dlp"
+          fi
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+          fi
+
+      - name: Discover Live Trending Video, Render 9:16 Short & Upload to YouTube
+        env:
+          CLIPFORGE_VAULT_KEY: ${{ secrets.CLIPFORGE_VAULT_KEY }}
+          CLIPFORGE_FORCE_NEXT_SLOT: ${{ github.event.inputs.force_next_slot || 'false' }}
+        run: |
+          ./.runtime/clipforge-cli \
+            --cloud-autopilot-tick \
+            --cloud-vault-path .clipforge/cloud_vault.enc \
+            --cloud-report-out .clipforge/cloud_report.enc
+
+      - name: Persist Encrypted Execution State
+        if: always()
         run: |
           if [ -n "$(git status --porcelain .clipforge/)" ]; then
             git config user.name "clipforge-autopilot[bot]"
