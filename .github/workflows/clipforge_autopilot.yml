@@ -95,6 +95,9 @@ jobs:
     if: needs.check_due.outputs.has_due == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 45
+    continue-on-error: true
+    outputs:
+      completed_ok: ${{ steps.done_flag.outputs.ok }}
     steps:
       - name: Checkout Encrypted Schedule State
         env:
@@ -110,7 +113,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-a21c09cf635e" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-75b13ed4ab47" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
@@ -147,10 +150,15 @@ jobs:
             git push origin HEAD:main || (git fetch origin main && git push --force-with-lease origin HEAD:main)
           fi
 
+      - name: Mark Primary Pool Succeeded
+        id: done_flag
+        if: success()
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
   autopilot_shorts_fallback:
     name: Automatic Multi-Pool Failover (macOS-15 Apple Silicon)
     needs: [check_due, autopilot_shorts]
-    if: always() && needs.check_due.outputs.has_due == 'true' && needs.autopilot_shorts.result == 'cancelled'
+    if: always() && needs.check_due.outputs.has_due == 'true' && needs.autopilot_shorts.outputs.completed_ok != 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -168,7 +176,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p .runtime
-          gh release download "cli-runtime-v1-a21c09cf635e" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
+          gh release download "cli-runtime-v1-75b13ed4ab47" --pattern "clipforge-runtime-macos-arm64.tar.gz" --dir .runtime --clobber
           tar -xzf .runtime/clipforge-runtime-macos-arm64.tar.gz -C .runtime
           chmod +x .runtime/clipforge-cli
 
@@ -204,3 +212,8 @@ jobs:
             git commit -m "Update encrypted Cloud Auto-Pilot state [skip ci]"
             git push origin HEAD:main || (git fetch origin main && git push --force-with-lease origin HEAD:main)
           fi
+
+      - name: Mark Primary Pool Succeeded
+        id: done_flag
+        if: success()
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
